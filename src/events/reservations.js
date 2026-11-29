@@ -29,7 +29,7 @@ import { calendarLink } from "../lib/rms-catalog.js";
 import { createListingFlow } from "./reservations-listing.js";
 import { createReserveAll } from "./reservations-reserve-all.js";
 import { createSeriesFlow } from "./reservations-series.js";
-import { TRAY_RESERVE_ACTION } from "../lib/reservation-listing.js";
+import { TRAY_RESERVE_ACTION, TRAY_CONNECT_ACTION } from "../lib/reservation-listing.js";
 
 const TECH_NOTE = "Reminder: the booking covers the ENTIRE time you hold the set. Return it to the tech room and charge the speaker and mic receivers after.";
 export const FIND_CAP = 25;
@@ -56,6 +56,9 @@ export function nudgeText(text) {
   return `Only you can see this. Requests in #reservations are private now: use \`/reserve\` and nobody else sees the request or my answer. Try:\n\`/reserve ${example}\``;
 }
 const CONNECT_ACTION = "reservations_connect_google";
+const TRAY_CONNECT_TEXT = "Connect your acts2.network Google account so I can book as you. When it's done, press *Reserve all* on your tray.";
+const TRAY_RECONNECT_TEXT = "Your Google connection has expired. Connect again, then press *Reserve all* on your tray.";
+const CONNECTED_TEXT = "✅ Your Google account is connected. Press *Reserve all* on your tray when it's ready.";
 const CARD_ACTIONS = new Set([BOOK_ACTION, EDIT_ACTION, CANCEL_ACTION, CANCEL_BOOKING_ACTION, MINE_CANCEL_ACTION]);
 const MINE_DAYS = 60;
 const MINE_CAP = 20;
@@ -87,7 +90,7 @@ export function createReservationsHandler({ llm, adapters, catalog, channelId, n
   }
 
   // The private listing card and tray ("list items to reserve").
-  const listing = createListingFlow({ catalog, adapters, llm, catalogText, trayStore, now, withMentions });
+  const listing = createListingFlow({ catalog, adapters, llm, catalogText, trayStore, now, withMentions, memberClients });
 
   // Replies in the thread under the member's message.
   function threadSay(client, channel, threadTs) {
@@ -175,6 +178,41 @@ export function createReservationsHandler({ llm, adapters, catalog, channelId, n
       { type: "section", text: { type: "mrkdwn", text } },
       { type: "actions", elements: [{ type: "button", action_id: CONNECT_ACTION, style: "primary", text: { type: "plain_text", text: "Connect Google" }, url, value: pendingId }] },
     ]);
+  }
+
+  // Connect Google on the listing card's tray. Nothing is booked after
+  // connecting: the member may still be filling in the tray, so they press
+  // Reserve all when it's ready.
+  async function promptTrayConnect({ payload, client }) {
+    const user = payload.user?.id;
+    const channel = payload.channel?.id || payload.container?.channel_id;
+    if (!connect || !user || !channel) return;
+    const say = privateSay(client, { channel, user, responseUrl: payload.response_url ?? null });
+    try {
+      const member = await memberClients(user);
+      if (member.status === "active") return await say.done(CONNECTED_TEXT);
+      const requester = await requesterFor(client, user);
+      await promptConnect({
+        request: { kind: "connect", user, channel }, requester, say,
+        text: member.status === "revoked" ? TRAY_RECONNECT_TEXT : TRAY_CONNECT_TEXT,
+        noEmail: (text) => say.done(text),
+      });
+    } catch (error) {
+      log.error("tray connect prompt failed", { error });
+      await say.done("⚠️ Something went wrong. Please press Connect Google again.").catch(() => {});
+    }
+  }
+
+  async function resumeConnect(pending, client) {
+    // A pressed prompt was already replaced with "✅ Google connected."
+    if (pending.promptResponseUrl) return;
+    try {
+      await client.chat.postEphemeral({
+        channel: pending.request.channel || pending.channel, user: pending.request.user || pending.slackUserId, ...BOT_PERSONA, text: CONNECTED_TEXT,
+      });
+    } catch (error) {
+      log.warn("connected reply failed", { error });
+    }
   }
 
   // A press on Connect Google opens Google; its response_url is kept so the
@@ -546,6 +584,7 @@ export function createReservationsHandler({ llm, adapters, catalog, channelId, n
     // can never book twice.
     await connect.authStore.deletePending(pendingId);
     if (pending.promptResponseUrl) await closeConnectPrompt(pending.promptResponseUrl);
+    if (pending.request.kind === "connect") return resumeConnect(pending, client);
     if (pending.request.kind === "cancel") return resumeCancel(pending, client);
     if (pending.request.kind === "series-cancel") return seriesFlow.resume(pending, client);
     if (pending.request.kind === "tray") {
@@ -772,6 +811,8 @@ export function createReservationsHandler({ llm, adapters, catalog, channelId, n
   async function handleCardAction({ payload, client }) {
     const connectPress = (payload.actions || []).find((a) => a.action_id === CONNECT_ACTION);
     if (connectPress) return rememberConnectPress({ payload, action: connectPress });
+    const trayConnect = (payload.actions || []).find((a) => a.action_id === TRAY_CONNECT_ACTION);
+    if (trayConnect) return promptTrayConnect({ payload, client });
     const reserve = (payload.actions || []).find((a) => a.action_id === TRAY_RESERVE_ACTION);
     if (reserve) {
       // The press's action_ts names the run: an SQS redelivery of this press carries the same one.

@@ -128,7 +128,7 @@ describe("rms adapter", () => {
     const off = createRmsAdapter({ calendarClient: cal, catalog: [SET2], bookingEnabled: false, sleep: async () => {} });
     const text = "You haven't connected your Google account yet. Connect it to allow the Reservations bot to book it on your behalf, or book it yourself in Google Calendar (RMS).";
     expect(await off.checkDates({ dates: ["2026-10-24", "2026-10-31"], start: 900, end: 960, items: [SET2] })).toEqual({
-      "2026-10-24": { conflicts: [], unavailable: text }, "2026-10-31": { conflicts: [], unavailable: text },
+      "2026-10-24": { conflicts: [], unavailable: text, needsConnect: true }, "2026-10-31": { conflicts: [], unavailable: text, needsConnect: true },
     });
     expect(cal.events.list).not.toHaveBeenCalled();
     const asMember = await off.checkDates({ dates: ["2026-10-24"], start: 900, end: 960, items: [SET2], clients: { calendarClient: cal } });

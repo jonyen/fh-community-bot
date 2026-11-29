@@ -41,7 +41,7 @@ const cutSearch = (s) => String(s ?? "").trim().slice(0, SEARCH_MAX);
 // What a stored line's dates are made from, including what Reserve all left of them.
 const datesStamp = (l) => JSON.stringify([whenOf(l), l.onlyDates ?? null]);
 
-export function createListingFlow({ catalog, adapters, llm, catalogText, trayStore = null, now = () => new Date(), withMentions }) {
+export function createListingFlow({ catalog, adapters, llm, catalogText, trayStore = null, now = () => new Date(), withMentions, memberClients = null }) {
   const categories = Object.keys(CATEGORY_NAMES).filter((id) => catalog.some((e) => e.category === id));
   // Lowercased query -> { labels, at }. Insertion order doubles as age order.
   const matchCache = new Map();
@@ -82,22 +82,49 @@ export function createListingFlow({ catalog, adapters, llm, catalogText, traySto
     return { today: nyToday(at), nowMin: nyParts(at.toISOString()).min, catalog };
   }
 
+  // Whose account the checks are made as. A connected member's clients let a
+  // backend that books only as the member check the dates instead of saying
+  // "connect first". Null (the bot's view) when unknown or not connected.
+  async function clientsOf(user) {
+    if (!user || !memberClients) return null;
+    try {
+      const member = await memberClients(user);
+      return member.status === "active" ? member.clients : null;
+    } catch (error) {
+      log.warn("looking up the member's Google connection failed", { error });
+      return null;
+    }
+  }
+
   // What the line's dates look like right now, as mrkdwn (already escaped).
   // "" when the line isn't complete enough to check. memo, shared by one
   // redraw's checks, lets a sheet backend read its sheet once for them all.
-  async function lineCheck(line, client = null, memo = null) {
+  async function lineCheck(line, client = null, memo = null, clients = null) {
+    return (await lineResult(line, client, memo, clients)).text;
+  }
+
+  // lineCheck's text, plus whether the line can only be booked once the
+  // member connects Google.
+  async function lineResult(line, client = null, memo = null, clients = null) {
+    const none = { text: "", needsConnect: false };
     const entry = findItem(catalog, line.item);
     const adapter = entry && adapters[entry.backend];
-    if (!adapter?.checkDates || line.start == null || line.end == null || line.end <= line.start) return "";
+    if (!adapter?.checkDates || line.start == null || line.end == null || line.end <= line.start) return none;
     const dates = expandDates(line);
-    if (!dates.length) return "";
+    if (!dates.length) return none;
     let result;
     try {
-      result = await adapter.checkDates({ dates, start: line.start, end: line.end, items: [entry], ...(memo ? { memo } : {}) });
+      result = await adapter.checkDates({ dates, start: line.start, end: line.end, items: [entry], ...(memo ? { memo } : {}), ...(clients ? { clients } : {}) });
     } catch (error) {
       log.warn("checking a tray line failed", { backend: adapter.backend, error });
-      return "";
+      return none;
     }
+    const needsConnect = dates.some((d) => result[d]?.needsConnect);
+    const text = await describe(dates, result, client);
+    return { text, needsConnect };
+  }
+
+  async function describe(dates, result, client) {
     const reason = dates.map((d) => result[d]?.unavailable).find(Boolean);
     if (reason) return `⚠️ ${esc(reason)}`;
     const taken = dates.filter((d) => result[d]?.conflicts?.length);
@@ -114,22 +141,24 @@ export function createListingFlow({ catalog, adapters, llm, catalogText, traySto
     return `⚠️ ${taken.length} of ${dates.length} dates taken: ${list.join(", ")}`;
   }
 
-  async function listingFor(tray, { notice = null, client }) {
+  async function listingFor(tray, { notice = null, client, user = null }) {
     const { matches, byModel } = await matching(tray.view);
     const pages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
     const p = Math.min(Math.max(tray.view.p || 0, 0), pages - 1);
     // One sheet read per backend for the whole redraw (Sheets read quota).
     const memo = new Map();
-    const statuses = await Promise.all(tray.lines.map(async (l) => [l.id, await lineCheck(l, client, memo)]));
+    const clients = tray.lines.length ? await clientsOf(user) : null;
+    const results = await Promise.all(tray.lines.map(async (l) => [l.id, await lineResult(l, client, memo, clients)]));
     return listingMessage({
       items: matches.slice(p * PAGE_SIZE, (p + 1) * PAGE_SIZE), total: matches.length, view: { ...tray.view, p }, categories,
-      tray: tray.lines, lineStatus: Object.fromEntries(statuses), notice, searchedByModel: byModel, catalog,
+      tray: tray.lines, lineStatus: Object.fromEntries(results.map(([id, r]) => [id, r.text])), notice, searchedByModel: byModel, catalog,
+      needsConnect: results.some(([, r]) => r.needsConnect),
     });
   }
 
-  async function formFor(tray, { withProblems, client, notice = null }) {
+  async function formFor(tray, { withProblems, client, notice = null, user = null }) {
     const line = tray.editing;
-    const check = await lineCheck(line, client);
+    const check = await lineCheck(line, client, null, await clientsOf(user));
     const problems = withProblems ? lineProblems(line, context()).map(esc) : [];
     return lineFormMessage({
       line, entry: findItem(catalog, line.item), check, problems, notice, inTray: tray.lines.some((l) => l.id === line.id),
@@ -161,7 +190,7 @@ export function createListingFlow({ catalog, adapters, llm, catalogText, traySto
       const saved = await mutate(user, (tray) => { tray.view = view; tray.editing = null; });
       // Lost twice: show the card anyway; the next press saves the view.
       const tray = saved?.tray ?? { ...emptyTray(), view };
-      return await client.chat.postEphemeral({ channel, user, ...BOT_PERSONA, ...(await listingFor({ ...tray, editing: null }, { client })) });
+      return await client.chat.postEphemeral({ channel, user, ...BOT_PERSONA, ...(await listingFor({ ...tray, editing: null }, { client, user })) });
     } catch (error) {
       log.error("posting the listing card failed", { error });
       try {
@@ -195,7 +224,7 @@ export function createListingFlow({ catalog, adapters, llm, catalogText, traySto
       });
       if (!saved) return await client.chat.postEphemeral({ channel, user, ...BOT_PERSONA, text: RACE_TEXT });
       const notice = saved.outcome.added < req.items.length ? REQUEST_FULL_TEXT : REQUEST_ADDED_TEXT;
-      return await client.chat.postEphemeral({ channel, user, ...BOT_PERSONA, ...(await listingFor({ ...saved.tray, editing: null }, { notice, client })) });
+      return await client.chat.postEphemeral({ channel, user, ...BOT_PERSONA, ...(await listingFor({ ...saved.tray, editing: null }, { notice, client, user })) });
     } catch (error) {
       log.error("adding a request to the tray failed", { error });
       try {
@@ -320,12 +349,12 @@ export function createListingFlow({ catalog, adapters, llm, catalogText, traySto
       const saved = await mutate(user, (tray, { fresh }) => (fresh ? { screen: "listing", notice: EXPIRED_TEXT } : apply(tray, action, values)));
       if (!saved) {
         const tray = (await trayStore.getTray(user)) ?? emptyTray();
-        return await reply(responseUrl, await listingFor({ ...tray, editing: null }, { notice: RACE_TEXT, client }));
+        return await reply(responseUrl, await listingFor({ ...tray, editing: null }, { notice: RACE_TEXT, client, user }));
       }
       const { tray, outcome } = saved;
       const message = outcome.screen === "form"
-        ? await formFor(tray, { withProblems: outcome.withProblems, notice: outcome.notice, client })
-        : await listingFor(tray, { notice: outcome.notice, client });
+        ? await formFor(tray, { withProblems: outcome.withProblems, notice: outcome.notice, client, user })
+        : await listingFor(tray, { notice: outcome.notice, client, user });
       return await reply(responseUrl, message);
     } catch (error) {
       log.error("listing card press failed", { action: action?.action_id, error });

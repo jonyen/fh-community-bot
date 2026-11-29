@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import {
   listingMessage, filterCatalog, PAGE_SIZE, LISTING_ACTIONS,
-  LIST_ADD_ACTION, LIST_EDIT_ACTION, LIST_PAGE_ACTION, LIST_SEARCH_ACTION, TRAY_RESERVE_ACTION, TRAY_CLEAR_ACTION, LIST_CLOSE_ACTION,
+  LIST_ADD_ACTION, LIST_EDIT_ACTION, LIST_PAGE_ACTION, LIST_SEARCH_ACTION, TRAY_RESERVE_ACTION, TRAY_CLEAR_ACTION, LIST_CLOSE_ACTION, TRAY_CONNECT_ACTION,
 } from "../../src/lib/reservation-listing.js";
 
 const CATALOG = [
@@ -97,6 +97,17 @@ describe("listingMessage", () => {
     const all = buttons(m).find((e) => e.action_id === TRAY_RESERVE_ACTION);
     expect(all).toMatchObject({ text: { text: "Reserve all" }, style: "primary" });
     expect(buttons(m).find((e) => e.action_id === TRAY_CLEAR_ACTION).confirm).toBeTruthy();
+  });
+
+  it("offers Connect Google first, as the primary button, when a line needs it", () => {
+    expect(buttons(msg({ tray: [line(1)] })).some((e) => e.action_id === TRAY_CONNECT_ACTION)).toBe(false);
+    const m = msg({ tray: [line(1)], needsConnect: true });
+    const tray = m.blocks.find((b) => b.block_id === "tray_actions").elements;
+    expect(tray[0]).toMatchObject({ action_id: TRAY_CONNECT_ACTION, text: { text: "Connect Google" }, style: "primary" });
+    expect(tray[1]).toMatchObject({ action_id: TRAY_RESERVE_ACTION });
+    expect(tray[1].style).toBeUndefined();
+    // Not a listing action: the listing flow must not take it.
+    expect(LISTING_ACTIONS.has(TRAY_CONNECT_ACTION)).toBe(false);
   });
 
   it("escapes tray titles and puts a notice first", () => {
