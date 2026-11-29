@@ -15,6 +15,8 @@ export const LIST_EDIT_ACTION = "reservation_list_edit";
 export const TRAY_RESERVE_ACTION = "reservation_tray_reserve";
 export const TRAY_CLEAR_ACTION = "reservation_tray_clear";
 export const LIST_CLOSE_ACTION = "reservation_list_close";
+// Not a listing action: the reservations handler answers it with the connect prompt.
+export const TRAY_CONNECT_ACTION = "reservation_tray_connect";
 export const LISTING_ACTIONS = new Set([
   LIST_SEARCH_ACTION, LIST_CATEGORY_ACTION, LIST_PAGE_ACTION, LIST_ADD_ACTION, LIST_EDIT_ACTION, TRAY_RESERVE_ACTION, TRAY_CLEAR_ACTION,
   LIST_CLOSE_ACTION,
@@ -58,7 +60,7 @@ function itemSection(entry, tray) {
 
 // items: this page's entries; total: how many match across all pages.
 // catalog is only needed for the "nothing matches" overview.
-export function listingMessage({ items, total, view, categories, tray, lineStatus = {}, notice = null, searchedByModel = false, catalog = [] }) {
+export function listingMessage({ items, total, view, categories, tray, lineStatus = {}, notice = null, searchedByModel = false, catalog = [], needsConnect = false }) {
   const q = String(view.q || "").slice(0, SEARCH_MAX);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const p = Math.min(Math.max(view.p || 0, 0), pages - 1);
@@ -105,7 +107,10 @@ export function listingMessage({ items, total, view, categories, tray, lineStatu
     blocks.push({
       type: "actions", block_id: "tray_actions",
       elements: [
-        button(TRAY_RESERVE_ACTION, "Reserve all", "all", { style: "primary" }),
+        // A line says "connect your Google account": the way to do it sits
+        // right here, and is the next step, so it takes the primary style.
+        ...(needsConnect ? [button(TRAY_CONNECT_ACTION, "Connect Google", "connect", { style: "primary" })] : []),
+        button(TRAY_RESERVE_ACTION, "Reserve all", "all", needsConnect ? {} : { style: "primary" }),
         button(TRAY_CLEAR_ACTION, "Clear", "all", {
           confirm: { title: plain("Clear your tray?"), text: plain("This removes every item you've collected."), confirm: plain("Clear"), deny: plain("Keep it") },
         }),
