@@ -149,7 +149,7 @@ export function createRmsAdapter({
   // it every date says where to book instead of looking free.
   async function checkDates({ dates, start, end, items, clients = null }) {
     if (!bookingEnabled && !clients) {
-      return Object.fromEntries(dates.map((date) => [date, { conflicts: [], unavailable: BOOK_IN_CALENDAR_TEXT }]));
+      return Object.fromEntries(dates.map((date) => [date, { conflicts: [], unavailable: BOOK_IN_CALENDAR_TEXT, needsConnect: true }]));
     }
     return readConflicts({ dates, start, end, items });
   }

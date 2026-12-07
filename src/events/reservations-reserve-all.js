@@ -194,9 +194,9 @@ export function createReserveAll({
   }
 
   // notice is mrkdwn the caller has escaped.
-  async function cardWith(tray, notice, client) {
+  async function cardWith(tray, notice, client, user = null) {
     try {
-      return await renderListing({ ...emptyTray(), ...tray, editing: null }, { notice, client });
+      return await renderListing({ ...emptyTray(), ...tray, editing: null }, { notice, client, user });
     } catch (error) {
       log.error("drawing the listing failed", { error });
       return { text: notice };
@@ -404,7 +404,7 @@ export function createReserveAll({
           return;
         }
         if (!stored?.lines?.length && !stored?.posts?.[runId]) {
-          return replyCard(client, where, await cardWith(stored ?? emptyTray(), EMPTY_TEXT, client));
+          return replyCard(client, where, await cardWith(stored ?? emptyTray(), EMPTY_TEXT, client, user));
         }
         const mine = ownsSomething(stored, runId);
         // A line whose item left the catalog is skipped, not refused; one with
@@ -415,7 +415,7 @@ export function createReserveAll({
         const busy = running && running.runId !== runId && at - Number(running.at) < RUN_STALE_MS;
         // Leftovers are finished first, even when the rest can't be reserved yet.
         if (problems.length && !mine && (busy || !othersLeftovers(stored, runId))) {
-          return replyCard(client, where, await cardWith(stored, problemsText(problems), client));
+          return replyCard(client, where, await cardWith(stored, problemsText(problems), client, user));
         }
         if (busy) {
           if (!mine) return postPrivately(client, where, { text: BUSY_TEXT });
@@ -685,7 +685,7 @@ export function createReserveAll({
       const notice = [head, ...lines].join("\n");
       // Once something is booked the card closes to just the result; with
       // nothing booked it stays, so the member can fix the tray and try again.
-      await replyCard(client, where, total ? closedCard(notice) : await cardWith(state.tray, notice, client));
+      await replyCard(client, where, total ? closedCard(notice) : await cardWith(state.tray, notice, client, user));
     } catch (error) {
       log.error("reserve all result failed", { error });
     }
