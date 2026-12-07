@@ -59,21 +59,16 @@ jobs:
           echo "Stack still busy after 10 minutes; giving up." >&2
           exit 1
 
-      # The reservation room list and resource/venue calendar maps are too large
-      # for CloudFormation parameters (4096 chars) and Lambda env vars (4 KB), so
-      # we bundle them into the deployment package as files under runtime-config/
-      # and config.js reads them at runtime. Written BEFORE `sam build` so they
-      # are included in the build artifact.
+      # RESOURCE_CALENDARS (~11 KB) is too large for a CloudFormation parameter
+      # (4096 chars) or Lambda env vars (4 KB), so it ships as a file inside the
+      # package and config.js reads it at runtime. Written BEFORE `sam build`
+      # so it is in the build artifact; runtime-config/ must not be gitignored.
       - name: Write runtime config files
         env:
-          RESERVATION_ROOMS: ${{ vars.RESERVATION_ROOMS }}
           RESOURCE_CALENDARS: ${{ vars.RESOURCE_CALENDARS }}
-          VENUE_CALENDARS: ${{ vars.VENUE_CALENDARS }}
         run: |
           mkdir -p runtime-config
-          [ -n "$RESERVATION_ROOMS" ] && printf %s "$RESERVATION_ROOMS" > runtime-config/reservation-rooms.json
           [ -n "$RESOURCE_CALENDARS" ] && printf %s "$RESOURCE_CALENDARS" > runtime-config/resource-calendars.json
-          [ -n "$VENUE_CALENDARS" ] && printf %s "$VENUE_CALENDARS" > runtime-config/venue-calendars.json
           echo "runtime-config written:"; ls -l runtime-config
 
       - name: SAM build
@@ -82,13 +77,22 @@ jobs:
       - name: SAM deploy
         env:
           GOOGLE_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_DRIVE_FOLDER_ID }}
-          # Only RESERVATIONS_SHEET_ID is small enough to remain a CFN parameter.
-          RESERVATIONS_SHEET_ID: ${{ vars.RESERVATIONS_SHEET_ID }}
-          RESERVATIONS_CHANNEL_ID: ${{ vars.RESERVATIONS_CHANNEL_ID }}
-          ONESTOP_CHANNEL_ID: ${{ vars.ONESTOP_CHANNEL_ID }}
-          ONESTOP_INFO_TABS: ${{ vars.ONESTOP_INFO_TABS }}
           ESCALATION_USER_ID: ${{ vars.ESCALATION_USER_ID }}
           ALARM_CHANNEL: ${{ vars.ALARM_CHANNEL }}
+          LLM_MODEL_ID: ${{ vars.LLM_MODEL_ID }}
+          CREA_TICKETS_ENABLED: ${{ vars.CREA_TICKETS_ENABLED }}
+          CREA_TWA_USERNAME: ${{ secrets.CREA_TWA_USERNAME }}
+          CREA_TWA_PASSWORD: ${{ secrets.CREA_TWA_PASSWORD }}
+          CREA_TWA_PHONE: ${{ vars.CREA_TWA_PHONE }}
+          CREA_TWA_ALLOW_ENTRY: ${{ vars.CREA_TWA_ALLOW_ENTRY }}
+          CREA_TICKET_USER_IDS: ${{ vars.CREA_TICKET_USER_IDS }}
+          RESERVATIONS_CHANNEL_ID: ${{ vars.RESERVATIONS_CHANNEL_ID }}
+          ROOM_REQUESTS_SHEET_ID: ${{ vars.ROOM_REQUESTS_SHEET_ID }}
+          KITCHEN_SHEET_ID: ${{ vars.KITCHEN_SHEET_ID }}
+          RMS_BOOKING_ENABLED: ${{ vars.RMS_BOOKING_ENABLED }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          GOOGLE_WEB_CLIENT_SECRET: ${{ secrets.GOOGLE_WEB_CLIENT_SECRET }}
+          GOOGLE_BOT_EMAIL: ${{ vars.GOOGLE_BOT_EMAIL }}
         run: |
           # Only pass optional overrides when set — SAM rejects an empty `Key=`
           # value rather than falling back to the template Default.
@@ -96,23 +100,44 @@ jobs:
           if [ -n "$GOOGLE_DRIVE_FOLDER_ID" ]; then
             OPTIONAL_PARAMS+=("GoogleDriveFolderId=$GOOGLE_DRIVE_FOLDER_ID")
           fi
-          if [ -n "$RESERVATIONS_SHEET_ID" ]; then
-            OPTIONAL_PARAMS+=("ReservationsSheetId=$RESERVATIONS_SHEET_ID")
-          fi
-          if [ -n "$RESERVATIONS_CHANNEL_ID" ]; then
-            OPTIONAL_PARAMS+=("ReservationsChannelId=$RESERVATIONS_CHANNEL_ID")
-          fi
-          if [ -n "$ONESTOP_CHANNEL_ID" ]; then
-            OPTIONAL_PARAMS+=("OneStopChannelId=$ONESTOP_CHANNEL_ID")
-          fi
-          if [ -n "$ONESTOP_INFO_TABS" ]; then
-            OPTIONAL_PARAMS+=("OneStopInfoTabs=$ONESTOP_INFO_TABS")
-          fi
           if [ -n "$ESCALATION_USER_ID" ]; then
             OPTIONAL_PARAMS+=("EscalationUserId=$ESCALATION_USER_ID")
           fi
           if [ -n "$ALARM_CHANNEL" ]; then
             OPTIONAL_PARAMS+=("AlarmChannel=$ALARM_CHANNEL")
+          fi
+          if [ -n "$LLM_MODEL_ID" ]; then
+            OPTIONAL_PARAMS+=("LlmModelId=$LLM_MODEL_ID")
+          fi
+          if [ -n "$CREA_TICKETS_ENABLED" ]; then
+            OPTIONAL_PARAMS+=("CreaTicketsEnabled=$CREA_TICKETS_ENABLED")
+          fi
+          if [ -n "$CREA_TWA_USERNAME" ]; then
+            OPTIONAL_PARAMS+=("CreaTwaUsername=$CREA_TWA_USERNAME" "CreaTwaPassword=$CREA_TWA_PASSWORD" "CreaTwaPhone=$CREA_TWA_PHONE")
+          fi
+          if [ -n "$CREA_TICKET_USER_IDS" ]; then
+            OPTIONAL_PARAMS+=("CreaTicketUserIds=$CREA_TICKET_USER_IDS")
+          fi
+          if [ -n "$CREA_TWA_ALLOW_ENTRY" ]; then
+            OPTIONAL_PARAMS+=("CreaTwaAllowEntry=$CREA_TWA_ALLOW_ENTRY")
+          fi
+          if [ -n "$RESERVATIONS_CHANNEL_ID" ]; then
+            OPTIONAL_PARAMS+=("ReservationsChannelId=$RESERVATIONS_CHANNEL_ID")
+          fi
+          if [ -n "$ROOM_REQUESTS_SHEET_ID" ]; then
+            OPTIONAL_PARAMS+=("RoomRequestsSheetId=$ROOM_REQUESTS_SHEET_ID")
+          fi
+          if [ -n "$KITCHEN_SHEET_ID" ]; then
+            OPTIONAL_PARAMS+=("KitchenSheetId=$KITCHEN_SHEET_ID")
+          fi
+          if [ -n "$RMS_BOOKING_ENABLED" ]; then
+            OPTIONAL_PARAMS+=("RmsBookingEnabled=$RMS_BOOKING_ENABLED")
+          fi
+          if [ -n "$GOOGLE_WEB_CLIENT_ID" ]; then
+            OPTIONAL_PARAMS+=("GoogleWebClientId=$GOOGLE_WEB_CLIENT_ID" "GoogleWebClientSecret=$GOOGLE_WEB_CLIENT_SECRET")
+          fi
+          if [ -n "$GOOGLE_BOT_EMAIL" ]; then
+            OPTIONAL_PARAMS+=("GoogleBotEmail=$GOOGLE_BOT_EMAIL")
           fi
           sam deploy \
             --no-confirm-changeset \
@@ -126,5 +151,5 @@ jobs:
               GoogleClientId="${{ secrets.GOOGLE_CLIENT_ID }}" \
               GoogleClientSecret="${{ secrets.GOOGLE_CLIENT_SECRET }}" \
               GoogleRefreshToken="${{ secrets.GOOGLE_REFRESH_TOKEN }}" \
-              GroqApiKey="${{ secrets.GROQ_API_KEY }}" \
+              AnthropicApiKey="${{ secrets.ANTHROPIC_API_KEY }}" \
               "${OPTIONAL_PARAMS[@]}"

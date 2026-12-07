@@ -8,21 +8,37 @@ Parameters:
   SlackChannelIds:      { Type: CommaDelimitedList }
   GoogleSheetId:        { Type: String }
   GenderSheetId:        { Type: String, Default: "" }
-  ReservationsSheetId:  { Type: String, Default: "" }
   EscalationUserId:     { Type: String, Default: "" }
   AlarmChannel:         { Type: String, Default: "" }
-  # ReservationRooms / ResourceCalendars / VenueCalendars are NOT parameters —
-  # they exceed the 4096-char CFN parameter limit. They ship as bundled files
-  # under runtime-config/ (written by the deploy workflow) and config.js reads
-  # them at runtime.
   GoogleClientId:       { Type: String, NoEcho: true }
   GoogleClientSecret:   { Type: String, NoEcho: true }
   GoogleRefreshToken:   { Type: String, NoEcho: true }
   GoogleDriveFolderId:  { Type: String, Default: "" }
-  GroqApiKey:           { Type: String, NoEcho: true }
+  # Anthropic API key and model for the LLM calls. Usage bills to the key's
+  # Console account (prepaid credits), not to AWS.
+  AnthropicApiKey:      { Type: String, NoEcho: true }
+  LlmModelId:           { Type: String, Default: "claude-haiku-4-5" }
+  # CREA (landlord) Rent Manager tenant portal. Filing tickets by :ticket:
+  # reaction is off unless CreaTicketsEnabled is "true" and a username is set.
+  CreaTicketsEnabled:    { Type: String, Default: "false", AllowedValues: ["true", "false"] }
+  CreaTwaUsername:       { Type: String, Default: "", NoEcho: true }
+  CreaTwaPassword:       { Type: String, Default: "", NoEcho: true }
+  CreaTwaPhone:          { Type: String, Default: "" }
+  CreaTwaAllowEntry:     { Type: String, Default: "false", AllowedValues: ["true", "false"] }
+  CreaTicketUserIds:     { Type: String, Default: "" }
+  # #reservations front door. Off unless ReservationsChannelId is set; each
+  # backend is off unless its sheet id (or the bundled calendar map) is set.
   ReservationsChannelId: { Type: String, Default: "" }
-  OneStopChannelId:      { Type: String, Default: "" }
-  OneStopInfoTabs:       { Type: String, Default: "" }
+  RoomRequestsSheetId:   { Type: String, Default: "" }
+  KitchenSheetId:        { Type: String, Default: "" }
+  RmsBookingEnabled:     { Type: String, Default: "true", AllowedValues: ["true", "false"] }
+  # Members connecting their own Google accounts (Web OAuth client in the
+  # acts2.network GCP project, Internal consent screen). Off while empty.
+  GoogleWebClientId:     { Type: String, Default: "", NoEcho: true }
+  GoogleWebClientSecret: { Type: String, Default: "", NoEcho: true }
+  # The Google account behind GoogleRefreshToken. Members' tokens are revoked
+  # on disconnect only when they are not this account; empty means never.
+  GoogleBotEmail:        { Type: String, Default: "" }
 
 Globals:
   Function:
@@ -32,15 +48,27 @@ Globals:
       LogFormat: JSON
 
 Resources:
+  # FIFO, grouped by Slack user (the receiver sets MessageGroupId): one
+  # member's messages are handled one at a time, in order. Content-based
+  # dedup drops Slack's own retries of an event within 5 minutes. A FIFO
+  # queue's dead letter queue must be FIFO too.
   EventDLQ:
     Type: AWS::SQS::Queue
     Properties:
+      QueueName: !Sub ${AWS::StackName}-events-dlq.fifo
+      FifoQueue: true
       MessageRetentionPeriod: 1209600
 
   EventQueue:
     Type: AWS::SQS::Queue
     Properties:
-      VisibilityTimeout: 180
+      QueueName: !Sub ${AWS::StackName}-events.fifo
+      FifoQueue: true
+      ContentBasedDeduplication: true
+      # At least the 300 s worker timeout (3x here). Shorter than AWS's 6x
+      # guidance on purpose: a failed message holds up the rest of its FIFO
+      # group (one member's events) until it becomes visible again.
+      VisibilityTimeout: 900
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt EventDLQ.Arn
         maxReceiveCount: 3
@@ -55,8 +83,12 @@ Resources:
         Variables:
           SLACK_SIGNING_SECRET: !Ref SlackSigningSecret
           EVENT_QUEUE_URL:      !Ref EventQueue
-          ONESTOP_CHANNEL_ID: !Ref OneStopChannelId
+          # The reservation card's Edit modal and item typeahead are answered
+          # here, inside Slack's 3-second limit.
+          SLACK_BOT_TOKEN:         !Ref SlackBotToken
           RESERVATIONS_CHANNEL_ID: !Ref ReservationsChannelId
+          ROOM_REQUESTS_SHEET_ID:  !Ref RoomRequestsSheetId
+          KITCHEN_SHEET_ID:        !Ref KitchenSheetId
       FunctionUrlConfig:
         AuthType: NONE
       Policies:
@@ -74,23 +106,42 @@ Resources:
     Properties:
       Handler: src/lambda/worker.handler
       MemorySize: 256
-      Timeout: 30
+      # 300s: a :ticket: reaction logs in to the landlord portal, uploads
+      # photos and posts the ticket, several slow round-trips in one event.
+      # Reserve all books calendar dates that each take seconds to confirm.
+      Timeout: 300
       Environment:
         Variables:
           SLACK_BOT_TOKEN:        !Ref SlackBotToken
           SLACK_CHANNEL_IDS:      !Join [",", !Ref SlackChannelIds]
           GOOGLE_SHEET_ID:        !Ref GoogleSheetId
           GENDER_SHEET_ID:        !Ref GenderSheetId
-          RESERVATIONS_SHEET_ID: !Ref ReservationsSheetId
-          ONESTOP_CHANNEL_ID: !Ref OneStopChannelId
-          RESERVATIONS_CHANNEL_ID: !Ref ReservationsChannelId
           GOOGLE_CLIENT_ID:       !Ref GoogleClientId
           GOOGLE_CLIENT_SECRET:   !Ref GoogleClientSecret
           GOOGLE_REFRESH_TOKEN:   !Ref GoogleRefreshToken
           GOOGLE_DRIVE_FOLDER_ID: !Ref GoogleDriveFolderId
-          GROQ_API_KEY:           !Ref GroqApiKey
-          ONESTOP_INFO_TABS:     !Ref OneStopInfoTabs
+          ANTHROPIC_API_KEY:      !Ref AnthropicApiKey
+          LLM_MODEL_ID:           !Ref LlmModelId
           ESCALATION_USER_ID:    !Ref EscalationUserId
+          CREA_TICKETS_ENABLED:  !Ref CreaTicketsEnabled
+          CREA_TWA_USERNAME:     !Ref CreaTwaUsername
+          CREA_TWA_PASSWORD:     !Ref CreaTwaPassword
+          CREA_TWA_PHONE:        !Ref CreaTwaPhone
+          CREA_TWA_ALLOW_ENTRY:  !Ref CreaTwaAllowEntry
+          CREA_TICKET_USER_IDS:  !Ref CreaTicketUserIds
+          RESERVATIONS_CHANNEL_ID: !Ref ReservationsChannelId
+          ROOM_REQUESTS_SHEET_ID: !Ref RoomRequestsSheetId
+          KITCHEN_SHEET_ID:       !Ref KitchenSheetId
+          RMS_BOOKING_ENABLED:    !Ref RmsBookingEnabled
+          GOOGLE_WEB_CLIENT_ID:     !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_BOT_EMAIL:         !Ref GoogleBotEmail
+          OAUTH_REDIRECT_URI:       !Sub "${OAuthCallbackFnUrl.FunctionUrl}oauth/google/callback"
+          AUTH_TABLE:               !Ref AuthTable
+          AUTH_KMS_KEY_ID:          !Ref AuthKey
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AuthTable }
+        - KMSDecryptPolicy: { KeyId: !Ref AuthKey }
       Events:
         FromQueue:
           Type: SQS
@@ -102,6 +153,131 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${WorkerFn}
+      RetentionInDays: 14
+
+  # Monday (weekday digest) and Friday (weekend digest) 8 AM New York time,
+  # whatever the DST state: EventBridge Scheduler evaluates the cron in the
+  # given zone.
+  DigestFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/lambda/digest.handler
+      Description: Posts the living weekday and weekend reservations digests to #reservations
+      MemorySize: 256
+      Timeout: 120
+      Environment:
+        Variables:
+          SLACK_BOT_TOKEN:         !Ref SlackBotToken
+          SLACK_CHANNEL_IDS:       !Join [",", !Ref SlackChannelIds]
+          GOOGLE_SHEET_ID:         !Ref GoogleSheetId
+          GOOGLE_CLIENT_ID:        !Ref GoogleClientId
+          GOOGLE_CLIENT_SECRET:    !Ref GoogleClientSecret
+          GOOGLE_REFRESH_TOKEN:    !Ref GoogleRefreshToken
+          # loadConfig requires it even though the digest never calls Claude.
+          ANTHROPIC_API_KEY:       !Ref AnthropicApiKey
+          ESCALATION_USER_ID:      !Ref EscalationUserId
+          RESERVATIONS_CHANNEL_ID: !Ref ReservationsChannelId
+          ROOM_REQUESTS_SHEET_ID:  !Ref RoomRequestsSheetId
+          KITCHEN_SHEET_ID:        !Ref KitchenSheetId
+      Events:
+        Weekday:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 8 ? * MON *)
+            ScheduleExpressionTimezone: America/New_York
+            Input: '{"period":"weekday"}'
+        Weekend:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 8 ? * FRI *)
+            ScheduleExpressionTimezone: America/New_York
+            Input: '{"period":"weekend"}'
+
+  DigestLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${DigestFn}
+      RetentionInDays: 14
+
+  # The digest crashing outright (bad token, Slack down) means no post at all.
+  DigestFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: fh-community-digest-failed
+      AlarmDescription: The reservations digest Lambda errored and nothing was posted.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref DigestFn
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
+  # Connected members, pending bookings and sign-in nonces. Refresh tokens are
+  # KMS ciphertext; pending rows and nonces expire through TTL.
+  AuthTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: fh-community-reservations-auth
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+      SSESpecification: { SSEEnabled: true }
+
+  AuthKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Encrypts members' Google refresh tokens for #reservations
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: "2012-10-17"
+        Statement:
+          # Lets IAM policies grant use of the key; the functions below get
+          # Encrypt or Decrypt, never both.
+          - Sid: AccountRoot
+            Effect: Allow
+            Principal: { AWS: !Sub "arn:aws:iam::${AWS::AccountId}:root" }
+            Action: "kms:*"
+            Resource: "*"
+
+  # Google redirects members here after consent. Its own function and URL, so
+  # googleapis never weighs on the Slack receiver's 3 s budget.
+  OAuthCallbackFn:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: src/lambda/oauthCallback.handler
+      Description: Google sign-in callback for #reservations connected accounts
+      MemorySize: 512
+      Timeout: 30
+      Environment:
+        Variables:
+          GOOGLE_WEB_CLIENT_ID:     !Ref GoogleWebClientId
+          GOOGLE_WEB_CLIENT_SECRET: !Ref GoogleWebClientSecret
+          GOOGLE_BOT_EMAIL:         !Ref GoogleBotEmail
+          AUTH_TABLE:               !Ref AuthTable
+          AUTH_KMS_KEY_ID:          !Ref AuthKey
+          EVENT_QUEUE_URL:          !Ref EventQueue
+      FunctionUrlConfig:
+        AuthType: NONE
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref AuthTable }
+        - KMSEncryptPolicy: { KeyId: !Ref AuthKey }
+        - SQSSendMessagePolicy: { QueueName: !GetAtt EventQueue.QueueName }
+
+  OAuthCallbackLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${OAuthCallbackFn}
       RetentionInDays: 14
 
   # ---------------------------------------------------------------------------
@@ -203,6 +379,28 @@ Resources:
       AlarmActions:
         - !Ref AlarmTopic
 
+  LlmCallFailedAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: fh-community-llm-failed
+      AlarmDescription: >-
+        A Claude API call failed (model retired, key revoked, credits used
+        up, rate limited). Duplicate warnings, form pre-fill and the CREA
+        rewrite quietly fall back while this is firing.
+      Namespace: FhCommunityBot
+      MetricName: LlmCallFailed
+      Dimensions:
+        - Name: Flow
+          Value: llm
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlarmTopic
+
   ReceiverLatencyAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
@@ -286,6 +484,9 @@ Resources:
         }
 
 Outputs:
+  OAuthRedirectUri:
+    Description: Add this as an authorized redirect URI on the Google Web OAuth client
+    Value: !Sub "${OAuthCallbackFnUrl.FunctionUrl}oauth/google/callback"
   FunctionUrl:
     Description: Paste this into the Slack app Event Subscriptions → Request URL
     Value: !GetAtt ReceiverFnUrl.FunctionUrl

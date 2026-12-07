@@ -15,11 +15,17 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.135.0",
+    "@aws-sdk/client-dynamodb": "^3.1152.0",
+    "@aws-sdk/client-kms": "^3.1152.0",
     "@aws-sdk/client-sqs": "^3.1051.0",
+    "@aws-sdk/lib-dynamodb": "^3.1152.0",
     "@slack/web-api": "^7.16.0",
     "dotenv": "^17.4.1",
+    "google-auth-library": "^10.9.1",
     "googleapis": "^171.4.0",
-    "openai": "^6.33.0"
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
     "vitest": "^4.1.3"

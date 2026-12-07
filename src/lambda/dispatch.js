@@ -1,5 +1,4 @@
 import { matchesGenderEvent } from "../lib/gender-triggers.js";
-import { matchesReservationIntent } from "../lib/reservation-triggers.js";
 
 // The maintenance handler only ever acts on an explicit @mention. Plain
 // thread replies (even inside an issue's thread) are other people's
@@ -8,39 +7,60 @@ function shouldSkip(event) {
   return event.type !== "app_mention";
 }
 
-export async function dispatchSlackEvent({ slackEnvelope, handler, genderHandler, slashRefreshHandler, reservationHandler, maintenanceFormHandler, onestopChannelId, client }) {
+export async function dispatchSlackEvent({ slackEnvelope, handler, genderHandler, maintenanceFormHandler, creaTicketHandler, reservationsHandler, client }) {
   if (slackEnvelope.type === "slash_command") {
-    if (slashRefreshHandler && slackEnvelope.command === "/refresh-genders") {
-      await slashRefreshHandler({ envelope: slackEnvelope, client });
-    } else if (
-      reservationHandler &&
-      (slackEnvelope.command === "/reserve" ||
-        slackEnvelope.command === "/check" ||
-        slackEnvelope.command === "/list")
-    ) {
-      await reservationHandler.handleSlash({ envelope: slackEnvelope, client });
+    if (reservationsHandler?.handleCommand && slackEnvelope.command === "/reserve") {
+      await reservationsHandler.handleCommand({
+        userId: slackEnvelope.user_id, channel: slackEnvelope.channel_id, text: slackEnvelope.text, client, responseUrl: slackEnvelope.response_url,
+      });
+    }
+    if (reservationsHandler?.disconnect && slackEnvelope.command === "/reservations-disconnect") {
+      await reservationsHandler.disconnect({
+        userId: slackEnvelope.user_id, channel: slackEnvelope.channel_id, client, responseUrl: slackEnvelope.response_url,
+      });
     }
     return;
   }
 
+  // Queued by the OAuth callback once a member has connected Google.
+  if (slackEnvelope.type === "oauth_connected") {
+    if (reservationsHandler?.resume) await reservationsHandler.resume({ pendingId: slackEnvelope.pendingId, client });
+    return;
+  }
+
+  // Each block_actions handler ignores action_ids that aren't its own.
   if (slackEnvelope.type === "block_actions") {
     if (maintenanceFormHandler) {
       await maintenanceFormHandler({ payload: slackEnvelope.payload, client });
     }
+    if (creaTicketHandler) {
+      await creaTicketHandler.handleDraftAction({ payload: slackEnvelope.payload, client });
+    }
+    if (reservationsHandler?.handleCardAction) {
+      await reservationsHandler.handleCardAction({ payload: slackEnvelope.payload, client });
+    }
+    return;
+  }
+
+  // The reservation card's Edit modal was submitted.
+  if (slackEnvelope.type === "view_submission") {
+    if (reservationsHandler?.handleModalSubmit) await reservationsHandler.handleModalSubmit({ payload: slackEnvelope.payload, client });
     return;
   }
 
   const event = slackEnvelope.event;
   if (!event) return;
 
-  if (
-    reservationHandler &&
-    onestopChannelId &&
-    event.type === "message" &&
-    !event.bot_id &&
-    event.channel === onestopChannelId
-  ) {
-    await reservationHandler.handleChannelMessage({ event, client });
+  // #reservations belongs to the reservations flow alone. A mention there
+  // arrives as both app_mention and message; only the message is handled.
+  if (reservationsHandler && event.channel === reservationsHandler.channelId) {
+    if (event.type === "message") await reservationsHandler.handleMessage({ event, client });
+    if (event.type === "member_joined_channel" && reservationsHandler.handleMemberJoined) await reservationsHandler.handleMemberJoined({ event, client });
+    return;
+  }
+
+  if (event.type === "reaction_added") {
+    if (creaTicketHandler) await creaTicketHandler.handleReaction({ event, client });
     return;
   }
 
@@ -61,31 +81,14 @@ export async function dispatchSlackEvent({ slackEnvelope, handler, genderHandler
     return;
   }
 
-  // Reservation intent outside the OneStop channel only responds to an explicit
-  // @mention of the bot. Plain thread replies are NOT routed here on a keyword
-  // match — a message like "FH maintenance isn't available in this channel"
-  // must not summon OneStop in a channel it doesn't own. (Inside the OneStop
-  // channel, every message is already handled by the ambient path above.)
-  if (
-    reservationHandler &&
-    event.type === "app_mention" &&
-    !event.bot_id &&
-    matchesReservationIntent(event.text || "")
-  ) {
-    const say = (msg) =>
-      client.chat.postMessage({ channel: event.channel, ...msg });
-    await reservationHandler.handleMention({ event, say, client });
-    return;
-  }
-
   if (shouldSkip(event)) return;
 
   const say = (msg) =>
     client.chat.postMessage({
       channel: event.channel,
-      // Append a "(beta)" suffix to the bot's display name on maintenance
-      // replies via chat:write.customize, without renaming the Slack app.
-      username: "FH Maintenance (beta)",
+      // Name the maintenance replies via chat:write.customize, whatever the
+      // Slack app itself is called.
+      username: "FH Maintenance",
       ...msg,
     });
 

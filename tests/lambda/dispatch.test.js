@@ -30,7 +30,7 @@ describe("dispatchSlackEvent", () => {
     await args.say({ text: "hello", thread_ts: "1" });
     expect(client.chat.postMessage).toHaveBeenCalledWith({
       channel: "C1",
-      username: "FH Maintenance (beta)",
+      username: "FH Maintenance",
       text: "hello",
       thread_ts: "1",
     });
@@ -128,7 +128,7 @@ describe("dispatchSlackEvent", () => {
     });
   });
 
-  it("does NOT route !refresh-genders typed in chat (slash command is the refresh path now)", async () => {
+  it("does NOT route !refresh-genders typed in chat to the gender handler", async () => {
     const handler = vi.fn();
     const genderHandler = vi.fn();
     await dispatchSlackEvent({
@@ -177,49 +177,14 @@ describe("dispatchSlackEvent", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("routes /refresh-genders slash envelope to slashRefreshHandler", async () => {
+  it("ignores unknown slash commands, /refresh-genders included", async () => {
     const handler = vi.fn();
     const genderHandler = vi.fn();
-    const slashRefreshHandler = vi.fn().mockResolvedValue();
-    const envelope = {
-      type: "slash_command",
-      command: "/refresh-genders",
-      user_id: "U1",
-      response_url: "https://hooks.slack.com/commands/T/1/x",
-    };
-    await dispatchSlackEvent({
-      slackEnvelope: envelope,
-      handler,
-      genderHandler,
-      slashRefreshHandler,
-      client: makeClient(),
-    });
-    expect(slashRefreshHandler).toHaveBeenCalledTimes(1);
-    expect(slashRefreshHandler.mock.calls[0][0].envelope).toBe(envelope);
+    for (const command of ["/something-else", "/refresh-genders"]) {
+      await dispatchSlackEvent({ slackEnvelope: { type: "slash_command", command }, handler, genderHandler, client: makeClient() });
+    }
     expect(handler).not.toHaveBeenCalled();
     expect(genderHandler).not.toHaveBeenCalled();
-  });
-
-  it("ignores unknown slash commands", async () => {
-    const slashRefreshHandler = vi.fn();
-    await dispatchSlackEvent({
-      slackEnvelope: { type: "slash_command", command: "/something-else" },
-      handler: vi.fn(),
-      genderHandler: vi.fn(),
-      slashRefreshHandler,
-      client: makeClient(),
-    });
-    expect(slashRefreshHandler).not.toHaveBeenCalled();
-  });
-
-  it("is a no-op for slash_command when no slashRefreshHandler provided", async () => {
-    const handler = vi.fn();
-    await dispatchSlackEvent({
-      slackEnvelope: { type: "slash_command", command: "/refresh-genders" },
-      handler,
-      client: makeClient(),
-    });
-    expect(handler).not.toHaveBeenCalled();
   });
 
   it("skips a file_share thread reply with no @mention", async () => {
@@ -291,93 +256,25 @@ function client() {
   return { chat: { postMessage: vi.fn().mockResolvedValue({}) } };
 }
 
-describe("dispatchSlackEvent reservation routing", () => {
-  it("routes /list to the reservation handler", async () => {
-    const reservationHandler = { handleMention: vi.fn(), handleSlash: vi.fn().mockResolvedValue() };
-    await dispatchSlackEvent({
-      slackEnvelope: { type: "slash_command", command: "/list", text: "all reservations tomorrow" },
-      reservationHandler, client: client(),
-    });
-    expect(reservationHandler.handleSlash).toHaveBeenCalled();
-  });
-
-  it("routes /reserve to the reservation handler", async () => {
-    const reservationHandler = { handleMention: vi.fn(), handleSlash: vi.fn().mockResolvedValue() };
-    await dispatchSlackEvent({
-      slackEnvelope: { type: "slash_command", command: "/reserve", text: "MPR fri 7-10pm" },
-      reservationHandler, client: client(),
-    });
-    expect(reservationHandler.handleSlash).toHaveBeenCalled();
-  });
-
-  it("routes a reservation-intent app_mention to the reservation handler, not maintenance", async () => {
-    const reservationHandler = { handleMention: vi.fn().mockResolvedValue(), handleSlash: vi.fn() };
-    const maintenance = vi.fn();
+describe("dispatchSlackEvent with OneStop removed", () => {
+  it("sends a booking-sounding mention to maintenance", async () => {
+    const maintenance = vi.fn().mockResolvedValue();
     await dispatchSlackEvent({
       slackEnvelope: { event: { type: "app_mention", text: "<@U1> is the MPR free friday?", channel: "C1", ts: "1.1" } },
-      handler: maintenance, reservationHandler, client: client(),
+      handler: maintenance, client: client(),
     });
-    expect(reservationHandler.handleMention).toHaveBeenCalled();
-    expect(maintenance).not.toHaveBeenCalled();
-  });
-
-  it("does NOT route a reservation-keyword thread reply outside the onestop channel to reservations", async () => {
-    // A plain thread reply that merely contains a reservation keyword (e.g.
-    // "isn't available in this channel") must not summon OneStop in a channel
-    // it doesn't own — and with no @mention, nothing else handles it either.
-    const reservationHandler = { handleMention: vi.fn(), handleSlash: vi.fn(), handleChannelMessage: vi.fn() };
-    const maintenance = vi.fn().mockResolvedValue();
-    await dispatchSlackEvent({
-      slackEnvelope: { event: { type: "message", channel: "Cmisc", thread_ts: "1.1", ts: "1.2", text: "FH maintenance isn't available in this channel", user: "U1" } },
-      handler: maintenance, reservationHandler, onestopChannelId: "Cres", client: client(),
-    });
-    expect(reservationHandler.handleMention).not.toHaveBeenCalled();
-    expect(maintenance).not.toHaveBeenCalled();
-  });
-
-  it("falls through to maintenance for a non-reservation app_mention", async () => {
-    const reservationHandler = { handleMention: vi.fn(), handleSlash: vi.fn() };
-    const maintenance = vi.fn().mockResolvedValue();
-    await dispatchSlackEvent({
-      slackEnvelope: { event: { type: "app_mention", text: "<@U1> the sink is leaking", channel: "C1", ts: "2.2" } },
-      handler: maintenance, reservationHandler, client: client(),
-    });
-    expect(reservationHandler.handleMention).not.toHaveBeenCalled();
     expect(maintenance).toHaveBeenCalled();
   });
-});
 
-describe("dispatchSlackEvent ambient onestop channel", () => {
-  function client() { return { chat: { postMessage: vi.fn().mockResolvedValue({}) } }; }
-
-  it("routes a plain message in the onestop channel to handleChannelMessage", async () => {
-    const reservationHandler = { handleChannelMessage: vi.fn().mockResolvedValue(), handleMention: vi.fn(), handleSlash: vi.fn() };
+  it("ignores the old /reserve, /check and /list commands", async () => {
     const maintenance = vi.fn();
-    await dispatchSlackEvent({
-      slackEnvelope: { event: { type: "message", channel: "Cres", user: "U1", ts: "1.1", text: "book the MPR friday" } },
-      handler: maintenance, reservationHandler, onestopChannelId: "Cres", client: client(),
-    });
-    expect(reservationHandler.handleChannelMessage).toHaveBeenCalled();
+    for (const command of ["/reserve", "/check", "/list"]) {
+      await dispatchSlackEvent({
+        slackEnvelope: { type: "slash_command", command, text: "MPR fri 7-10pm" },
+        handler: maintenance, client: client(),
+      });
+    }
     expect(maintenance).not.toHaveBeenCalled();
-  });
-
-  it("ignores bot messages in the onestop channel", async () => {
-    const reservationHandler = { handleChannelMessage: vi.fn(), handleMention: vi.fn(), handleSlash: vi.fn() };
-    await dispatchSlackEvent({
-      slackEnvelope: { event: { type: "message", channel: "Cres", bot_id: "B1", ts: "1.1", text: "x" } },
-      reservationHandler, onestopChannelId: "Cres", client: client(),
-    });
-    expect(reservationHandler.handleChannelMessage).not.toHaveBeenCalled();
-  });
-
-  it("does not ambient-route a message in another channel", async () => {
-    const reservationHandler = { handleChannelMessage: vi.fn(), handleMention: vi.fn(), handleSlash: vi.fn() };
-    const maintenance = vi.fn().mockResolvedValue();
-    await dispatchSlackEvent({
-      slackEnvelope: { event: { type: "message", channel: "Cother", user: "U1", thread_ts: "1.1", ts: "1.2", text: "the sink is leaking" } },
-      handler: maintenance, reservationHandler, onestopChannelId: "Cres", client: client(),
-    });
-    expect(reservationHandler.handleChannelMessage).not.toHaveBeenCalled();
   });
 });
 
@@ -392,6 +289,18 @@ describe("dispatchSlackEvent block_actions routing", () => {
     expect(maintenanceFormHandler).toHaveBeenCalledWith({ payload: envelope.payload, client });
   });
 
+  it("also hands block_actions to the CREA draft handler", async () => {
+    const maintenanceFormHandler = vi.fn().mockResolvedValue();
+    const creaTicketHandler = { handleReaction: vi.fn(), handleDraftAction: vi.fn().mockResolvedValue() };
+    const client = {};
+    const envelope = { type: "block_actions", payload: { actions: [{ action_id: "send_crea_ticket" }] } };
+
+    await dispatchSlackEvent({ slackEnvelope: envelope, handler: vi.fn(), maintenanceFormHandler, creaTicketHandler, client });
+
+    expect(creaTicketHandler.handleDraftAction).toHaveBeenCalledWith({ payload: envelope.payload, client });
+    expect(creaTicketHandler.handleReaction).not.toHaveBeenCalled();
+  });
+
   it("is a no-op for block_actions when no maintenanceFormHandler provided", async () => {
     const handler = vi.fn();
     await dispatchSlackEvent({
@@ -399,6 +308,111 @@ describe("dispatchSlackEvent block_actions routing", () => {
       handler,
       client: {},
     });
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe("dispatchSlackEvent — CREA ticket reactions", () => {
+  it("routes reaction_added to the CREA ticket handler", async () => {
+    const creaTicketHandler = { handleReaction: vi.fn().mockResolvedValue(), handleDraftAction: vi.fn() };
+    const handler = vi.fn();
+    const event = { type: "reaction_added", reaction: "ticket", item: { type: "message", channel: "C1", ts: "1.1" } };
+    await dispatchSlackEvent({ slackEnvelope: { event }, handler, creaTicketHandler, client: {} });
+    expect(creaTicketHandler.handleReaction).toHaveBeenCalledWith({ event, client: {} });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("drops reaction_added when the CREA integration is off", async () => {
+    const handler = vi.fn();
+    await dispatchSlackEvent({ slackEnvelope: { event: { type: "reaction_added", reaction: "ticket" } }, handler, client: {} });
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe("dispatch to #reservations", () => {
+  const reservationsHandler = { channelId: "CRES", handleMessage: vi.fn().mockResolvedValue() };
+
+  it("routes every message in the reservations channel to its handler only", async () => {
+    const handler = vi.fn();
+    const client = makeClient();
+    const event = { type: "message", channel: "CRES", text: "book the MPR", user: "U1", ts: "1" };
+    await dispatchSlackEvent({ slackEnvelope: { event }, handler, reservationsHandler, client });
+    expect(reservationsHandler.handleMessage).toHaveBeenCalledWith({ event, client });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("drops app_mention events there so a mention isn't handled twice", async () => {
+    reservationsHandler.handleMessage.mockClear();
+    const handler = vi.fn();
+    await dispatchSlackEvent({ slackEnvelope: { event: { type: "app_mention", channel: "CRES", text: "<@B> hi", ts: "1" } }, handler, reservationsHandler, client: makeClient() });
+    expect(reservationsHandler.handleMessage).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("routes a join to the reservations channel to the welcome", async () => {
+    const joinHandler = { ...reservationsHandler, handleMessage: vi.fn(), handleMemberJoined: vi.fn().mockResolvedValue() };
+    const handler = vi.fn();
+    const client = makeClient();
+    const event = { type: "member_joined_channel", channel: "CRES", user: "U1" };
+    await dispatchSlackEvent({ slackEnvelope: { event }, handler, reservationsHandler: joinHandler, client });
+    expect(joinHandler.handleMemberJoined).toHaveBeenCalledWith({ event, client });
+    expect(joinHandler.handleMessage).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe("dispatch for connected accounts", () => {
+  it("resumes a booking after sign-in", async () => {
+    const reservationsHandler = { channelId: "CRES", handleMessage: vi.fn(), resume: vi.fn().mockResolvedValue(), disconnect: vi.fn() };
+    const client = makeClient();
+    await dispatchSlackEvent({ slackEnvelope: { type: "oauth_connected", pendingId: "P1" }, handler: vi.fn(), reservationsHandler, client });
+    expect(reservationsHandler.resume).toHaveBeenCalledWith({ pendingId: "P1", client });
+  });
+
+  it("routes /reservations-disconnect", async () => {
+    const reservationsHandler = { channelId: "CRES", handleMessage: vi.fn(), resume: vi.fn(), disconnect: vi.fn().mockResolvedValue() };
+    const client = makeClient();
+    await dispatchSlackEvent({
+      slackEnvelope: { type: "slash_command", command: "/reservations-disconnect", user_id: "U9", channel_id: "D1", response_url: "https://r" },
+      handler: vi.fn(), reservationsHandler, client,
+    });
+    expect(reservationsHandler.disconnect).toHaveBeenCalledWith({ userId: "U9", channel: "D1", client, responseUrl: "https://r" });
+  });
+});
+
+describe("dispatch reservation cards", () => {
+  const makeHandler = () => ({ channelId: "CRES", handleMessage: vi.fn(), handleCardAction: vi.fn().mockResolvedValue(), handleModalSubmit: vi.fn().mockResolvedValue(), resume: vi.fn(), disconnect: vi.fn() });
+
+  it("routes /reserve to the private question handler", async () => {
+    const reservationsHandler = { ...makeHandler(), handleCommand: vi.fn() };
+    const client = makeClient();
+    const envelope = { type: "slash_command", command: "/reserve", user_id: "U9", channel_id: "CRES", text: "what are my reservations", response_url: "https://r" };
+    await dispatchSlackEvent({ slackEnvelope: envelope, handler: vi.fn(), reservationsHandler, client });
+    expect(reservationsHandler.handleCommand).toHaveBeenCalledWith({ userId: "U9", channel: "CRES", text: "what are my reservations", client, responseUrl: "https://r" });
+    expect(reservationsHandler.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("hands block_actions to the card handler too", async () => {
+    const reservationsHandler = makeHandler();
+    const maintenanceFormHandler = vi.fn().mockResolvedValue();
+    const client = makeClient();
+    const payload = { type: "block_actions", actions: [{ action_id: "reservation_book" }] };
+    await dispatchSlackEvent({ slackEnvelope: { type: "block_actions", payload }, handler: vi.fn(), maintenanceFormHandler, reservationsHandler, client });
+    expect(maintenanceFormHandler).toHaveBeenCalledWith({ payload, client });
+    expect(reservationsHandler.handleCardAction).toHaveBeenCalledWith({ payload, client });
+  });
+
+  it("routes a view_submission to the modal handler", async () => {
+    const reservationsHandler = makeHandler();
+    const client = makeClient();
+    const payload = { type: "view_submission", view: { callback_id: "reservation_edit_modal" } };
+    await dispatchSlackEvent({ slackEnvelope: { type: "view_submission", payload }, handler: vi.fn(), reservationsHandler, client });
+    expect(reservationsHandler.handleModalSubmit).toHaveBeenCalledWith({ payload, client });
+  });
+
+  it("drops a view_submission when reservations are off", async () => {
+    const handler = vi.fn();
+    await dispatchSlackEvent({ slackEnvelope: { type: "view_submission", payload: {} }, handler, client: makeClient() });
     expect(handler).not.toHaveBeenCalled();
   });
 });

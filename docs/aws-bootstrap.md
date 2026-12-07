@@ -87,6 +87,71 @@ aws iam put-role-policy --role-name <DEPLOY_ROLE> \
 `DescribeAlarms`, `ListDashboards`, and `GetDashboard` do not support
 resource-level permissions, which is why that statement is `*`.
 
+The reservations digests run on EventBridge Scheduler schedules
+(`DigestFn`, `ScheduleV2` in `template.yaml`). The Lambda and IAM policies above
+don't cover Scheduler, so without this the deploy fails with an
+`scheduler:CreateSchedule` AccessDenied and rolls back:
+
+```bash
+aws iam put-role-policy --role-name <DEPLOY_ROLE> \
+  --policy-name scheduler --policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Sid": "DigestSchedule",
+    "Effect": "Allow",
+    "Action": [
+      "scheduler:CreateSchedule", "scheduler:UpdateSchedule",
+      "scheduler:DeleteSchedule", "scheduler:GetSchedule",
+      "scheduler:TagResource", "scheduler:UntagResource",
+      "scheduler:ListTagsForResource"
+    ],
+    "Resource": "arn:aws:scheduler:<REGION>:<ACCOUNT_ID>:schedule/default/*"
+  }]
+}'
+```
+
+SAM also creates the role the schedule assumes to invoke the Lambda;
+`IAMFullAccess` already covers creating it and passing it.
+
+Connected Google accounts add a DynamoDB table and a KMS key. Add this inline
+policy too, or the deploy fails with a `dynamodb:CreateTable` or
+`kms:CreateKey` AccessDenied and rolls back:
+
+```bash
+aws iam put-role-policy --role-name <DEPLOY_ROLE> \
+  --policy-name connected-accounts --policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AuthTable",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateTable", "dynamodb:DeleteTable", "dynamodb:Describe*",
+        "dynamodb:UpdateTable", "dynamodb:UpdateTimeToLive", "dynamodb:UpdateContinuousBackups",
+        "dynamodb:GetResourcePolicy",
+        "dynamodb:TagResource", "dynamodb:UntagResource", "dynamodb:ListTagsOfResource"
+      ],
+      "Resource": "arn:aws:dynamodb:<REGION>:<ACCOUNT_ID>:table/fh-community-reservations-auth"
+    },
+    {
+      "Sid": "AuthKey",
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy",
+        "kms:EnableKeyRotation", "kms:GetKeyRotationStatus", "kms:ScheduleKeyDeletion",
+        "kms:TagResource", "kms:UntagResource", "kms:ListResourceTags", "kms:UpdateKeyDescription"
+      ],
+      "Resource": "*"
+    }
+  ]
+}'
+```
+
+`kms:CreateKey` has no resource ARN before the key exists, which is why that
+statement is `*`.
+`Describe*` and `GetResourcePolicy` cover the extra reads CloudFormation's table
+handler makes (contributor insights, Kinesis destinations, resource policy).
+
 Record the role ARN.
 
 ## 4. GitHub repository secrets
