@@ -71,14 +71,14 @@ describe("dispatchSlackEvent", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("passes thread replies (no @mention, not a bot) through to the handler", async () => {
+  it("skips thread replies with no @mention (the bot only acts when invoked)", async () => {
     const handler = vi.fn().mockResolvedValue();
     await dispatchSlackEvent({
       slackEnvelope: { event: { type: "message", channel: "C1", thread_ts: "1", text: "more info", user: "U1" } },
       handler,
       client: makeClient(),
     });
-    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("always passes app_mention through", async () => {
@@ -164,7 +164,7 @@ describe("dispatchSlackEvent", () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
-  it("still routes non-gender thread messages to the maintenance handler", async () => {
+  it("does not route non-gender thread messages anywhere", async () => {
     const handler = vi.fn().mockResolvedValue();
     const genderHandler = vi.fn();
     await dispatchSlackEvent({
@@ -174,7 +174,7 @@ describe("dispatchSlackEvent", () => {
       client: makeClient(),
     });
     expect(genderHandler).not.toHaveBeenCalled();
-    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("ignores unknown slash commands, /refresh-genders included", async () => {
@@ -187,7 +187,7 @@ describe("dispatchSlackEvent", () => {
     expect(genderHandler).not.toHaveBeenCalled();
   });
 
-  it("passes a file_share thread reply (no @mention) through to the handler", async () => {
+  it("skips a file_share thread reply with no @mention", async () => {
     const handler = vi.fn().mockResolvedValue();
     await dispatchSlackEvent({
       slackEnvelope: {
@@ -204,7 +204,7 @@ describe("dispatchSlackEvent", () => {
       handler,
       client: makeClient(),
     });
-    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("skips a file_share thread reply that contains an @mention (handled by app_mention path)", async () => {

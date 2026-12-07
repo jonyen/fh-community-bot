@@ -69,7 +69,7 @@ describe("receiver.handler", () => {
 
   it("groups an event by the Slack user who sent it, so one member's messages run in order", async () => {
     const { handler } = await import("../../src/lambda/receiver.js");
-    const body = JSON.stringify({ type: "event_callback", event: { type: "message", user: "U7", channel: "C7", text: "Saturday", thread_ts: "1.0", ts: "1.1" } });
+    const body = JSON.stringify({ type: "event_callback", event: { type: "message", user: "U7", channel: "C7", text: "<@U_BOT> Saturday", thread_ts: "1.0", ts: "1.1" } });
     const ts = Math.floor(Date.now() / 1000).toString();
     await handler(buildEvent({ body, timestamp: ts, signature: sign(body, ts) }));
     expect(sendMock.mock.calls[0][0].input.MessageGroupId).toBe("U7");
@@ -114,13 +114,13 @@ describe("receiver.handler", () => {
     expect(sendMock).toHaveBeenCalledTimes(1);
   });
 
-  it("enqueues a thread reply with no mention", async () => {
+  it("drops a thread reply with no mention", async () => {
     const { handler } = await import("../../src/lambda/receiver.js");
     const body = eventCallback({ type: "message", channel: "C1", thread_ts: "1", text: "more info", user: "U1" });
     const ts = Math.floor(Date.now() / 1000).toString();
     const res = await handler(buildEvent({ body, timestamp: ts, signature: sign(body, ts) }));
     expect(res.statusCode).toBe(200);
-    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock).not.toHaveBeenCalled();
   });
 
   it("enqueues a top-level message with a Slack mention", async () => {
@@ -132,7 +132,7 @@ describe("receiver.handler", () => {
     expect(sendMock).toHaveBeenCalledTimes(1);
   });
 
-  it("drops ordinary top-level chatter (no trigger, no mention, no thread)", async () => {
+  it("drops ordinary top-level chatter (no trigger, no mention)", async () => {
     const { handler } = await import("../../src/lambda/receiver.js");
     const body = eventCallback({ type: "message", channel: "C1", text: "good morning everyone", user: "U1", ts: "1" });
     const ts = Math.floor(Date.now() / 1000).toString();
