@@ -42,7 +42,7 @@ idempotency key.
 
 ## Tech Stack
 
-- AWS Lambda (Node 22, arm64), SQS, CloudWatch Logs
+- AWS Lambda (Node 24, arm64), SQS, CloudWatch Logs
 - AWS SAM for IaC
 - GitHub Actions + OIDC for deploys
 - [Slack Web API](https://slack.dev/) (Events API, not Socket Mode)
