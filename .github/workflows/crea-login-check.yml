@@ -18,7 +18,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
 
       # rentManagerTwa.js uses only Node built-ins, so no npm install.
       - name: Log in to the CREA portal

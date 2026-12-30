@@ -42,7 +42,7 @@ Parameters:
 
 Globals:
   Function:
-    Runtime: nodejs22.x
+    Runtime: nodejs24.x
     Architectures: [arm64]
     LoggingConfig:
       LogFormat: JSON
