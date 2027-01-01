@@ -155,14 +155,15 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${WorkerFn}
       RetentionInDays: 14
 
-  # Monday (weekday digest) and Friday (weekend digest) 8 AM New York time,
+  # Daily (maintenance reminder), Monday (weekday digest) and Friday (weekend
+  # digest) 8 AM New York time,
   # whatever the DST state: EventBridge Scheduler evaluates the cron in the
   # given zone.
   DigestFn:
     Type: AWS::Serverless::Function
     Properties:
       Handler: src/lambda/digest.handler
-      Description: Posts the living weekday and weekend reservations digests to #reservations
+      Description: Posts the reservations digests and the daily maintenance summary
       MemorySize: 256
       Timeout: 120
       Environment:
@@ -179,7 +180,15 @@ Resources:
           RESERVATIONS_CHANNEL_ID: !Ref ReservationsChannelId
           ROOM_REQUESTS_SHEET_ID:  !Ref RoomRequestsSheetId
           KITCHEN_SHEET_ID:        !Ref KitchenSheetId
+          # The alarm channel is the maintainer's own (#jon-sandbox).
+          MAINTENANCE_SUMMARY_CHANNEL: !Ref AlarmChannel
       Events:
+        MaintenanceDaily:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 8 * * ? *)
+            ScheduleExpressionTimezone: America/New_York
+            Input: '{"period":"maintenance"}'
         Weekday:
           Type: ScheduleV2
           Properties:
@@ -204,7 +213,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: fh-community-digest-failed
-      AlarmDescription: The reservations digest Lambda errored and nothing was posted.
+      AlarmDescription: The digest Lambda errored, so a reservations digest or the daily maintenance summary was not posted.
       Namespace: AWS/Lambda
       MetricName: Errors
       Dimensions:

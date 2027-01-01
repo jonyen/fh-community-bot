@@ -3,6 +3,7 @@ import { google } from "googleapis";
 import Anthropic from "@anthropic-ai/sdk";
 import { loadConfig } from "../config.js";
 import { createSheetsService } from "../services/sheets.js";
+import { createMaintenanceSummary } from "../services/maintenanceSummary.js";
 import { createDriveService } from "../services/drive.js";
 import { createPhotoService } from "../lib/photos.js";
 import { createLlmService } from "../services/llm.js";
@@ -73,6 +74,12 @@ export function getDeps() {
     photoService,
     spreadsheetId: config.googleSheetId,
   });
+
+  const maintenanceSummary = config.maintenanceSummaryChannel
+    ? createMaintenanceSummary({
+        client: slack, sheetsService, channelId: config.maintenanceSummaryChannel, spreadsheetId: config.googleSheetId,
+      })
+    : null;
 
   let creaTicketHandler;
   if (config.creaTwa) {
@@ -153,7 +160,7 @@ export function getDeps() {
     });
   }
 
-  cached = { config, client: slack, handler, maintenanceFormHandler, creaTicketHandler, genderHandler, reservationsHandler, reservationAdapters, livingDigest };
+  cached = { config, client: slack, handler, maintenanceFormHandler, creaTicketHandler, genderHandler, reservationsHandler, reservationAdapters, livingDigest, maintenanceSummary };
   return cached;
 }
 

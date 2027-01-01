@@ -329,6 +329,14 @@ from all sources, including bookings made directly in the docs and calendars.
 After each booking it makes, the bot edits the digest that covers that date in place.
 If a source can't be read, the post says so and `ESCALATION_USER_ID` gets a DM.
 
+### Daily maintenance summary
+
+`DigestFn` also posts a reminder of open maintenance requests every day at
+8:00 AM New York time, to the `ALARM_CHANNEL` channel. It lists requests from
+the last 24 hours, critical ones, and the top unassigned ones, read from the
+*Maintenance Request* tab. Rows marked Done, Completed, Resolved or Won't Do, and
+rows under the COMPLETED heading, are left out. With no `ALARM_CHANNEL`, it is off.
+
 ### Booking as yourself (connected Google accounts)
 
 Bookings are written as the member who asked, so calendars show the real
@@ -383,7 +391,7 @@ because somebody filed an issue and nobody will see it.
 | `queue-backlog` | Oldest event waiting over 5 minutes |
 | `issue-write-failed` | An issue could not be written to the Sheet |
 | `receiver-slow` | Receiver p99 above 2s against Slack's 3s deadline |
-| `digest-failed` | The reservations digest errored and posted nothing |
+| `digest-failed` | A reservations digest or the daily maintenance summary errored and was not posted |
 
 See [`docs/RUNBOOK.md`](docs/RUNBOOK.md) for diagnosis steps and the DLQ
 redrive procedure.

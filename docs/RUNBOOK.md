@@ -135,8 +135,8 @@ deploy. CloudFormation rolls back, so the running bot is unaffected.
 
 ## `fh-community-digest-failed`
 
-The reservations digest Lambda (`DigestFn`, runs Monday and Friday 08:00 New
-York time) errored and posted nothing.
+The digest Lambda (`DigestFn`) errored and posted nothing. It runs at 08:00 New
+York time: the maintenance summary daily, the reservations digests Monday and Friday.
 Check its log group, `/aws/lambda/<DigestFn>`. The usual causes are a revoked
 Google refresh token (`invalid_grant`) or a Slack token problem
 (`not_in_channel`, `invalid_auth`). After fixing, post the digest by hand:
@@ -144,6 +144,9 @@ Google refresh token (`invalid_grant`) or a Slack token problem
 ```bash
 aws lambda invoke --function-name <DigestFn physical name> /dev/stdout
 ```
+
+That posts the weekday reservations digest. For the maintenance summary, add
+`--cli-binary-format raw-in-base64-out --payload '{"period":"maintenance"}'`.
 
 ## Digest DM: "couldn't read some sources"
 

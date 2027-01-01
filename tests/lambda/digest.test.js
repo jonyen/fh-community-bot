@@ -35,4 +35,18 @@ describe("digest handler", () => {
     await expect(handler({ period: "weekday" })).resolves.toBeUndefined();
     expect(livingDigest.post).not.toHaveBeenCalled();
   });
+
+  it("posts only the maintenance summary for the maintenance period", async () => {
+    const maintenanceSummary = { post: vi.fn().mockResolvedValue() };
+    getDeps.mockReturnValue({ livingDigest, maintenanceSummary });
+    await handler({ period: "maintenance" });
+    expect(maintenanceSummary.post).toHaveBeenCalledTimes(1);
+    expect(livingDigest.post).not.toHaveBeenCalled();
+  });
+
+  it("posts nothing for maintenance when its channel is not set", async () => {
+    getDeps.mockReturnValue({ livingDigest, maintenanceSummary: null });
+    await handler({ period: "maintenance" });
+    expect(livingDigest.post).not.toHaveBeenCalled();
+  });
 });
